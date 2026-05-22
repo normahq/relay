@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	relaystate "github.com/normahq/relay/internal/apps/relay/state"
-	"github.com/normahq/runtime/appconfig"
+	"github.com/normahq/norma/pkg/runtime/appconfig"
 	"gopkg.in/yaml.v3"
 )
 

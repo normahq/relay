@@ -9,11 +9,11 @@ import (
 	"testing"
 
 	"github.com/normahq/relay/internal/apps/relay/memory"
-	"github.com/normahq/runtime/agentconfig"
-	"github.com/normahq/runtime/agentfactory"
-	runtimeconfig "github.com/normahq/runtime/appconfig"
-	"github.com/normahq/runtime/mcpregistry"
-	"github.com/normahq/runtime/sessionstate"
+	"github.com/normahq/norma/pkg/runtime/agentconfig"
+	"github.com/normahq/norma/pkg/runtime/agentfactory"
+	runtimeconfig "github.com/normahq/norma/pkg/runtime/appconfig"
+	"github.com/normahq/norma/pkg/runtime/mcpregistry"
+	"github.com/normahq/norma/pkg/runtime/sessionstate"
 	adksession "google.golang.org/adk/session"
 )
 
@@ -309,6 +309,27 @@ func TestBuildRelayInstruction_IncludesFormattingGuidance_HTML(t *testing.T) {
 	}
 }
 
+func TestRuntimeInstruction_UsesSessionStatePlaceholders(t *testing.T) {
+	t.Parallel()
+
+	builder := &Builder{workspaceEnabled: true}
+	got := builder.runtimeInstruction("alpha")
+
+	for _, snippet := range []string{
+		"ID: {relay_session_id?}",
+		"Path: {relay_workspace_dir?}",
+		"Session branch: {relay_session_branch?}",
+		"Main repo branch at start: {relay_repo_branch_at_start?}",
+	} {
+		if !strings.Contains(got, snippet) {
+			t.Fatalf("runtimeInstruction() missing snippet %q in output:\n%s", snippet, got)
+		}
+	}
+	if strings.Contains(got, "relay-runtime") {
+		t.Fatalf("runtimeInstruction() unexpectedly includes static relay-runtime envelope:\n%s", got)
+	}
+}
+
 func TestCreateRuntimeSession_IncludesCanonicalCWDState(t *testing.T) {
 	t.Parallel()
 
@@ -335,6 +356,27 @@ func TestCreateRuntimeSession_IncludesCanonicalCWDState(t *testing.T) {
 	}
 	if gotCWD != workspaceDir {
 		t.Fatalf("session state %q = %v, want %q", sessionstate.CWDKey, gotCWD, workspaceDir)
+	}
+	gotSessionID, err := sess.State().Get(relaySessionIDStateKey)
+	if err != nil {
+		t.Fatalf("session state get %q error = %v", relaySessionIDStateKey, err)
+	}
+	if gotSessionID != "s-1" {
+		t.Fatalf("session state %q = %v, want %q", relaySessionIDStateKey, gotSessionID, "s-1")
+	}
+	gotWorkspaceDir, err := sess.State().Get(relayWorkspaceDirStateKey)
+	if err != nil {
+		t.Fatalf("session state get %q error = %v", relayWorkspaceDirStateKey, err)
+	}
+	if gotWorkspaceDir != workspaceDir {
+		t.Fatalf("session state %q = %v, want %q", relayWorkspaceDirStateKey, gotWorkspaceDir, workspaceDir)
+	}
+	gotRepoBranch, err := sess.State().Get(relayRepoBranchAtStartStateKey)
+	if err != nil {
+		t.Fatalf("session state get %q error = %v", relayRepoBranchAtStartStateKey, err)
+	}
+	if gotRepoBranch != workspaceBranchNA {
+		t.Fatalf("session state %q = %v, want %q", relayRepoBranchAtStartStateKey, gotRepoBranch, workspaceBranchNA)
 	}
 }
 

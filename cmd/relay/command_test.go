@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	relayapp "github.com/normahq/relay/internal/apps/relay"
-	"github.com/normahq/runtime/appconfig"
+	"github.com/normahq/norma/pkg/runtime/appconfig"
 )
 
 type relayTestConfigDocument struct {

@@ -18,8 +18,8 @@ import (
 	"github.com/normahq/relay/internal/apps/relay/session"
 	"github.com/normahq/relay/internal/apps/sessionmcp"
 	"github.com/normahq/relay/internal/apps/workspacemcp"
-	"github.com/normahq/runtime/agentconfig"
-	"github.com/normahq/runtime/mcpregistry"
+	"github.com/normahq/norma/pkg/runtime/agentconfig"
+	"github.com/normahq/norma/pkg/runtime/mcpregistry"
 	"github.com/rs/zerolog"
 	"go.uber.org/fx"
 )

@@ -16,10 +16,10 @@ import (
 	"github.com/normahq/relay/internal/apps/relay/paths"
 	"github.com/normahq/relay/internal/apps/relay/telegramfmt"
 	"github.com/normahq/relay/internal/git"
-	"github.com/normahq/runtime/agentconfig"
-	"github.com/normahq/runtime/agentfactory"
-	runtimeconfig "github.com/normahq/runtime/appconfig"
-	"github.com/normahq/runtime/sessionstate"
+	"github.com/normahq/norma/pkg/runtime/agentconfig"
+	"github.com/normahq/norma/pkg/runtime/agentfactory"
+	runtimeconfig "github.com/normahq/norma/pkg/runtime/appconfig"
+	"github.com/normahq/norma/pkg/runtime/sessionstate"
 	"go.uber.org/fx"
 	"google.golang.org/adk/agent"
 	"google.golang.org/adk/runner"
@@ -32,6 +32,18 @@ var relayInstructionTmpl string
 const (
 	workspaceBranchUnknown = "unknown"
 	workspaceBranchNA      = "n/a"
+
+	relaySessionIDStateKey         = "relay_session_id"
+	relayWorkspaceDirStateKey      = "relay_workspace_dir"
+	relaySessionBranchStateKey     = "relay_session_branch"
+	relayRepoBranchAtStartStateKey = "relay_repo_branch_at_start"
+)
+
+const (
+	relaySessionIDPlaceholder         = "{" + relaySessionIDStateKey + "?}"
+	relayWorkspaceDirPlaceholder      = "{" + relayWorkspaceDirStateKey + "?}"
+	relaySessionBranchPlaceholder     = "{" + relaySessionBranchStateKey + "?}"
+	relayRepoBranchAtStartPlaceholder = "{" + relayRepoBranchAtStartStateKey + "?}"
 )
 
 type Builder struct {
@@ -210,7 +222,7 @@ func (b *Builder) BuildRuntimeWithMCPServerIDs(
 		Name:             agentName,
 		Description:      b.buildAgentDescription(agentName),
 		WorkingDirectory: workspaceDir,
-		Instruction:      b.buildRelayInstruction("relay-runtime", "telegram", agentName, "norma/relay/relay-runtime", workspaceDir, b.currentRepoBranch(ctx)),
+		Instruction:      b.runtimeInstruction(agentName),
 		MCPServerIDs:     b.buildAgentMCPServerIDs(agentName, bundledMCPServerIDs, extraMCPServerIDs),
 	}
 
@@ -269,7 +281,7 @@ func (b *Builder) CreateRuntimeSession(
 	if strings.TrimSpace(workspaceDir) == "" {
 		return nil, fmt.Errorf("workspace dir is required")
 	}
-	state, err := b.buildSessionState(ctx, agentName, workspaceDir)
+	state, err := b.buildSessionState(ctx, agentName, sessionID, workspaceDir)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +334,7 @@ func (b *Builder) BuildWithMCPServerIDs(
 	}
 	sessionBranch := fmt.Sprintf("norma/relay/%s", sessionID)
 	repoBranchAtStart := b.currentRepoBranch(ctx)
-	state, err := b.buildSessionState(ctx, agentName, workspaceDir)
+	state, err := b.buildSessionState(ctx, agentName, sessionID, workspaceDir)
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +403,17 @@ func (b *Builder) currentRepoBranch(ctx context.Context) string {
 		return workspaceBranchUnknown
 	}
 	return trimmed
+}
+
+func (b *Builder) runtimeInstruction(agentName string) string {
+	return b.buildRelayInstruction(
+		relaySessionIDPlaceholder,
+		"telegram",
+		agentName,
+		relaySessionBranchPlaceholder,
+		relayWorkspaceDirPlaceholder,
+		relayRepoBranchAtStartPlaceholder,
+	)
 }
 
 // buildAgentDescription returns a human-readable description of the agent.
@@ -494,7 +517,12 @@ func mergeMCPServerIDsWithBase(base, explicit, extra []string) []string {
 	return out
 }
 
-func (b *Builder) buildSessionState(ctx context.Context, agentName, workspaceDir string) (map[string]any, error) {
+func (b *Builder) buildSessionState(
+	ctx context.Context,
+	agentName string,
+	sessionID string,
+	workspaceDir string,
+) (map[string]any, error) {
 	if strings.TrimSpace(agentName) == "" {
 		return nil, fmt.Errorf("agent name is required")
 	}
@@ -506,13 +534,21 @@ func (b *Builder) buildSessionState(ctx context.Context, agentName, workspaceDir
 		if err != nil {
 			return nil, err
 		}
-		return b.addMemorySnapshot(ctx, state)
+		state, err = b.addMemorySnapshot(ctx, state)
+		if err != nil {
+			return nil, err
+		}
+		return b.addRelaySessionPromptState(ctx, state, sessionID, workspaceDir), nil
 	}
 	state, err := buildSessionStateFallback(workspaceDir)
 	if err != nil {
 		return nil, err
 	}
-	return b.addMemorySnapshot(ctx, state)
+	state, err = b.addMemorySnapshot(ctx, state)
+	if err != nil {
+		return nil, err
+	}
+	return b.addRelaySessionPromptState(ctx, state, sessionID, workspaceDir), nil
 }
 
 func (b *Builder) addMemorySnapshot(ctx context.Context, state map[string]any) (map[string]any, error) {
@@ -531,6 +567,55 @@ func (b *Builder) addMemorySnapshot(ctx context.Context, state map[string]any) (
 	state[memory.MemoryStateKey] = snapshot.Memory
 	state[memory.SoulStateKey] = snapshot.Soul
 	return state, nil
+}
+
+func (b *Builder) addRelaySessionPromptState(
+	ctx context.Context,
+	state map[string]any,
+	sessionID string,
+	workspaceDir string,
+) map[string]any {
+	if state == nil {
+		state = make(map[string]any)
+	}
+
+	if trimmedSessionID := strings.TrimSpace(sessionID); trimmedSessionID != "" {
+		state[relaySessionIDStateKey] = trimmedSessionID
+	}
+
+	if cwdValue, ok := state[sessionstate.CWDKey]; ok {
+		if trimmedCWD := strings.TrimSpace(fmt.Sprintf("%v", cwdValue)); trimmedCWD != "" {
+			state[relayWorkspaceDirStateKey] = trimmedCWD
+		}
+	} else if trimmedWorkspaceDir := strings.TrimSpace(workspaceDir); trimmedWorkspaceDir != "" {
+		state[relayWorkspaceDirStateKey] = trimmedWorkspaceDir
+	}
+
+	if sessionBranch, ok := b.currentWorkspaceBranch(ctx, workspaceDir); ok {
+		state[relaySessionBranchStateKey] = sessionBranch
+	}
+
+	if repoBranch := b.currentRepoBranch(ctx); strings.TrimSpace(repoBranch) != "" {
+		state[relayRepoBranchAtStartStateKey] = repoBranch
+	}
+
+	return state
+}
+
+func (b *Builder) currentWorkspaceBranch(ctx context.Context, workspaceDir string) (string, bool) {
+	trimmedDir := strings.TrimSpace(workspaceDir)
+	if trimmedDir == "" {
+		return "", false
+	}
+	branch, err := git.CurrentBranch(ctx, trimmedDir)
+	if err != nil {
+		return "", false
+	}
+	trimmedBranch := strings.TrimSpace(branch)
+	if trimmedBranch == "" {
+		return "", false
+	}
+	return trimmedBranch, true
 }
 
 func buildSessionStateFallback(workspaceDir string) (map[string]any, error) {
